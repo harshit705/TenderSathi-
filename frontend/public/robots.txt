@@ -1,0 +1,7 @@
+User-agent: *
+Allow: /
+Disallow: /admin
+Disallow: /analyst
+Disallow: /client
+
+Sitemap: https://tendersathi.in/sitemap.xml

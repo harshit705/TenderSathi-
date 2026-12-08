@@ -1,0 +1,71 @@
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Environment & Virtual Env
+.venv/
+venv/
+ENV/
+.env
+.env.local
+.env.development
+.env.test
+.env.production
+
+# SQLite Database
+backend/database/*.db
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+
+# Scraper Exports & Outputs
+backend/exports/
+backend/failed/
+backend/logs/
+backend/output/
+logs/
+exports/
+output/
+failed/
+
+# Scratch & Temporary files
+backend/scratch/*
+!backend/scratch/.gitkeep
+
+# Runtime scraper lock (PID of in-progress run)
+backend/running.lock
+
+# IDEs and Editors
+.vscode/
+.idea/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.swp
+
+graphify-out/
+node_modules
+scripts/cloud-sql-proxy
+
+/generated/prisma
+
+# macOS
+.DS_Store
+
+# Next.js
+.next/
+
+# Prisma
+prisma/
+prisma.config.ts
+
+# PostgreSQL Data Directory
+pg_data/
+
+# PostgreSQL Logs
+postgres_run.log
+*.log

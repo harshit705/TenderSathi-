@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.db
+exports/
+output/
+logs/
+failed/
+scratch/
+*.pyc
+.git
+.gitignore
+Dockerfile
+.dockerignore

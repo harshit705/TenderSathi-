@@ -1,0 +1,68 @@
+name: Deploy Frontend Development to Cloud Run
+
+on:
+  push:
+    branches:
+      - develop
+    paths:
+      - 'frontend/**'
+
+env:
+  PROJECT_ID: tender-sathi
+  REGION: asia-south1
+  GAR_REPO: tendersathi
+  
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: Develop
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud
+        id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: 'projects/378522707933/locations/global/workloadIdentityPools/github-pool/providers/github-provider'
+          service_account: 'github-deployer@tender-sathi.iam.gserviceaccount.com'
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Configure Docker for GCP
+        run: |
+          gcloud auth configure-docker ${REGION}-docker.pkg.dev --quiet
+
+      - name: Build and Push Frontend Image
+        run: |
+          docker build \
+            --build-arg NEXT_PUBLIC_API_URL=https://api-dev.tendersathi.xyz/api \
+            -t ${REGION}-docker.pkg.dev/${PROJECT_ID}/${GAR_REPO}/frontend-dev:${{ github.sha }} ./frontend
+          docker push ${REGION}-docker.pkg.dev/${PROJECT_ID}/${GAR_REPO}/frontend-dev:${{ github.sha }}
+
+      - name: Deploy Frontend to Cloud Run
+        uses: google-github-actions/deploy-cloudrun@v2
+        with:
+          service: tendersathi-frontend-dev
+          region: ${{ env.REGION }}
+          image: ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.GAR_REPO }}/frontend-dev:${{ github.sha }}
+          flags: |
+            --port=3000
+            --allow-unauthenticated
+          env_vars: |
+            NEXT_PUBLIC_API_URL=https://api-dev.tendersathi.xyz/api
+
+      - name: Map custom domain (dev.tendersathi.xyz)
+        run: |
+          gcloud beta run domain-mappings create \
+            --service=tendersathi-frontend-dev \
+            --domain=dev.tendersathi.xyz \
+            --region=${{ env.REGION }} \
+            --project=${{ env.PROJECT_ID }} \
+            --quiet || true
