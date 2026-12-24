@@ -11,7 +11,7 @@
     "dev:scraper": "python3 run.py",
     "dev:scheduler": "python3 backend/scheduler.py",
     "start:db": "python3 scripts/start_db.py",
-    "dev": "npm run start:db && concurrently --names \"API,WEB,SCHEDULER\" --prefix-colors \"blue,green,magenta\" --kill-others-on-fail \"npm run dev:backend\" \"npm run dev:frontend\" \"npm run dev:scheduler\"",
+    "dev": "concurrently --names \"API,WEB,SCHEDULER\" --prefix-colors \"blue,green,magenta\" --kill-others-on-fail \"npm run dev:backend\" \"npm run dev:frontend\" \"npm run dev:scheduler\"",
     "install:all": "npm install && pip3 install -r backend/requirements.txt"
   },
   "devDependencies": {

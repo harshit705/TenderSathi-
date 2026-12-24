@@ -28,11 +28,30 @@ _PG_USER = os.environ.get("TENDER_PG_USER", "postgres")
 _PG_PASS = os.environ.get("TENDER_PG_PASSWORD", "password")
 
 def _make_pg_pool():
+    import socket
     import time
+    from urllib.parse import urlparse
     import psycopg2
     from psycopg2 import pool as pg_pool
+
+    is_neon = ("neon.tech" in (_DATABASE_URL or "")) or ("neon.tech" in (_PG_HOST or ""))
+    if is_neon:
+        dsn = _DATABASE_URL or f"postgresql://{_PG_USER}:{_PG_PASS}@{_PG_HOST}:{_PG_PORT}/{_PG_DB}?sslmode=require"
+        host = urlparse(dsn).hostname or _PG_HOST
+        port = urlparse(dsn).port or 5432
+        can_reach_5432 = False
+        try:
+            with socket.create_connection((host, port), timeout=2):
+                can_reach_5432 = True
+        except OSError:
+            can_reach_5432 = False
+        if not can_reach_5432:
+            logger.info("Neon port 5432 unreachable locally; using Neon HTTPS (/sql) over port 443.")
+            from database.neon_http import NeonHTTPSPool
+            return NeonHTTPSPool(dsn)
+
     if _DATABASE_URL:
-        kwargs = dict(dsn=_DATABASE_URL)
+        kwargs = dict(dsn=_DATABASE_URL, connect_timeout=5)
     else:
         kwargs = dict(
             dbname=_PG_DB,
@@ -40,16 +59,25 @@ def _make_pg_pool():
             password=_PG_PASS,
             port=_PG_PORT,
             host=_PG_HOST,
+            connect_timeout=5,
         )
-    for attempt in range(1, 6):
+    max_attempts = 2 if is_neon else 5
+    for attempt in range(1, max_attempts + 1):
         try:
             p = pg_pool.ThreadedConnectionPool(minconn=1, maxconn=10, **kwargs)
             logger.info("Successfully established PostgreSQL connection pool.")
             return p
         except Exception as e:
-            logger.warning(f"DB connect attempt {attempt}/5 failed: {e}")
-            if attempt < 5:
+            logger.warning(f"DB connect attempt {attempt}/{max_attempts} failed: {e}")
+            if attempt < max_attempts:
                 time.sleep(2 ** attempt)
+
+    if is_neon:
+        dsn = _DATABASE_URL or f"postgresql://{_PG_USER}:{_PG_PASS}@{_PG_HOST}:{_PG_PORT}/{_PG_DB}?sslmode=require"
+        logger.info("Direct port 5432 unreachable; falling back to Neon HTTPS (/sql) over port 443...")
+        from database.neon_http import NeonHTTPSPool
+        return NeonHTTPSPool(dsn)
+
     raise RuntimeError("Could not connect to PostgreSQL after 5 attempts.")
 
 
