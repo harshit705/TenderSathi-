@@ -15,6 +15,13 @@ def main():
     db = DBManager()
     tender_repo = TenderRepository(db)
     
+    # Remove/soft-delete expired tenders before/after syncing fresh ones
+    try:
+        removed = tender_repo.delete_expired_tenders()
+        logger.info(f"Expired tenders cleaned up: {removed}")
+    except Exception as e:
+        logger.warning(f"Expired tender cleanup skipped due to error: {e}")
+
     logger.info("Fetching existing IDs from database for deduplication...")
     existing_ids = tender_repo.get_existing_ids()
     logger.info(f"Loaded {len(existing_ids)} existing tender IDs from database.")

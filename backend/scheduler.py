@@ -17,8 +17,10 @@ import socket
 import psutil
 from pathlib import Path
 from datetime import datetime
+from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent
+load_dotenv(BASE_DIR.parent / ".env")
 LOG_FILE = BASE_DIR / "logs" / "scheduler.log"
 os.makedirs(BASE_DIR / "logs", exist_ok=True)
 
@@ -108,26 +110,43 @@ signal.signal(signal.SIGTERM, cleanup_lock_on_exit)
 
 
 def is_db_reachable() -> bool:
+    from urllib.parse import urlparse
+    db_url = os.environ.get("DATABASE_URL", "")
     host = os.environ.get("TENDER_PG_HOST", "127.0.0.1")
-    port = int(os.environ.get("TENDER_PG_PORT", 5435))
+    port = int(os.environ.get("TENDER_PG_PORT", 5432))
+    if db_url:
+        parsed = urlparse(db_url)
+        host = parsed.hostname or host
+        port = parsed.port or port
     try:
         with socket.create_connection((host, port), timeout=2):
             return True
     except OSError:
+        # Neon PostgreSQL is reachable via HTTPS (/sql) on port 443 even if 5432 is blocked
+        if "neon.tech" in host or "neon.tech" in db_url:
+            try:
+                with socket.create_connection((host, 443), timeout=2):
+                    return True
+            except OSError:
+                return False
         return False
 
 
 def ensure_db_running():
-    if not is_db_reachable():
-        log("SCHEDULER: PostgreSQL DB is not reachable. Attempting auto-start...")
-        start_script = BASE_DIR.parent / "scripts" / "start_db.py"
-        if start_script.exists():
-            try:
-                res = subprocess.run([sys.executable, str(start_script)], capture_output=True, text=True, timeout=30)
-                if res.stdout:
-                    log(f"SCHEDULER: start_db.py output: {res.stdout.strip()}")
-            except Exception as e:
-                log(f"SCHEDULER: Error starting DB: {e}")
+    if is_db_reachable():
+        return
+    if "neon.tech" in os.environ.get("DATABASE_URL", "") or "neon.tech" in os.environ.get("TENDER_PG_HOST", ""):
+        log("SCHEDULER: Neon PostgreSQL is configured; skipping local start_db.py.")
+        return
+    log("SCHEDULER: PostgreSQL DB is not reachable. Attempting auto-start...")
+    start_script = BASE_DIR.parent / "scripts" / "start_db.py"
+    if start_script.exists():
+        try:
+            res = subprocess.run([sys.executable, str(start_script)], capture_output=True, text=True, timeout=30)
+            if res.stdout:
+                log(f"SCHEDULER: start_db.py output: {res.stdout.strip()}")
+        except Exception as e:
+            log(f"SCHEDULER: Error starting DB: {e}")
 
 
 def run_extraction():
