@@ -87,6 +87,14 @@ def login(form_data: OAuth2PasswordRequestForm = Depends(), repo: UserRepository
     }
 
 
+def _parse_utc_dt(val) -> datetime:
+    if isinstance(val, str):
+        val = datetime.fromisoformat(val.replace("Z", "+00:00"))
+    if val.tzinfo is None:
+        val = val.replace(tzinfo=timezone.utc)
+    return val
+
+
 @router.post("/send-otp", response_model=OTPResponse)
 def send_otp(body: OTPSendRequest, repo: UserRepository = Depends(get_user_repository)):
     user = repo.get_user_by_email(body.email)
@@ -95,9 +103,7 @@ def send_otp(body: OTPSendRequest, repo: UserRepository = Depends(get_user_repos
 
     otp_data = repo.get_otp_data(body.email)
     if otp_data and otp_data.get("otp_expires_at"):
-        expires_at = otp_data["otp_expires_at"]
-        if expires_at.tzinfo is None:
-            expires_at = expires_at.replace(tzinfo=timezone.utc)
+        expires_at = _parse_utc_dt(otp_data["otp_expires_at"])
         issued_at = expires_at - timedelta(minutes=OTP_EXPIRY_MINUTES)
         if isinstance(issued_at, datetime) and (datetime.now(timezone.utc) - issued_at).total_seconds() < OTP_RESEND_COOLDOWN_SECONDS:
             raise HTTPException(
@@ -128,8 +134,7 @@ def verify_otp(body: OTPVerifyRequest, repo: UserRepository = Depends(get_user_r
         raise HTTPException(status_code=400, detail="No pending verification code found. Please request a new one.")
 
     if otp_expires_at:
-        if otp_expires_at.tzinfo is None:
-            otp_expires_at = otp_expires_at.replace(tzinfo=timezone.utc)
+        otp_expires_at = _parse_utc_dt(otp_expires_at)
         if datetime.now(timezone.utc) > otp_expires_at:
             raise HTTPException(status_code=400, detail="Verification code has expired. Please request a new one.")
 
@@ -156,9 +161,7 @@ def forgot_password(body: ForgotPasswordRequest, repo: UserRepository = Depends(
 
     otp_data = repo.get_otp_data(body.email)
     if otp_data and otp_data.get("otp_expires_at"):
-        expires_at = otp_data["otp_expires_at"]
-        if expires_at.tzinfo is None:
-            expires_at = expires_at.replace(tzinfo=timezone.utc)
+        expires_at = _parse_utc_dt(otp_data["otp_expires_at"])
         issued_at = expires_at - timedelta(minutes=OTP_EXPIRY_MINUTES)
         if isinstance(issued_at, datetime) and (datetime.now(timezone.utc) - issued_at).total_seconds() < OTP_RESEND_COOLDOWN_SECONDS:
             raise HTTPException(
@@ -189,8 +192,7 @@ def reset_password(body: ResetPasswordRequest, repo: UserRepository = Depends(ge
         raise HTTPException(status_code=400, detail="No pending reset code found. Please request a new one.")
 
     if otp_expires_at:
-        if otp_expires_at.tzinfo is None:
-            otp_expires_at = otp_expires_at.replace(tzinfo=timezone.utc)
+        otp_expires_at = _parse_utc_dt(otp_expires_at)
         if datetime.now(timezone.utc) > otp_expires_at:
             raise HTTPException(status_code=400, detail="Reset code has expired. Please request a new one.")
 

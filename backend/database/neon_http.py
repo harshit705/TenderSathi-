@@ -193,6 +193,11 @@ def _coerce_value(val: Any, data_type_id: Optional[int]) -> Any:
                 return float(val)
             except ValueError:
                 return val
+        if data_type_id in (1114, 1184):
+            try:
+                return datetime.fromisoformat(val.replace("Z", "+00:00"))
+            except ValueError:
+                return val
     return val
 
 
