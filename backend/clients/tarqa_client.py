@@ -16,10 +16,10 @@ class TarqaAIError(RuntimeError):
 
 class TarqaAIClient:
     def __init__(self) -> None:
-        self.base_url = os.environ.get("TARQAAI_BASE_URL", "https://api-dev.tarqaai.com").rstrip("/")
-        self.api_key = os.environ.get("TARQAAI_API_KEY", "")
-        self.default_model = os.environ.get("TARQAAI_MODEL", "claude-opus-4-6")
-        self.fallback_model = os.environ.get("TARQAAI_FALLBACK_MODEL", "qwen.qwen3-next-80b-a3b")
+        self.base_url = os.environ.get("OPENROUTER_BASE_URL", "https://openrouter.ai").rstrip("/")
+        self.api_key = os.environ.get("OPENROUTER_API_KEY", "")
+        self.default_model = os.environ.get("OPENROUTER_MODEL", "openai/gpt-4o-mini")
+        self.fallback_model = os.environ.get("OPENROUTER_FALLBACK_MODEL", "google/gemini-2.0-flash-001")
         self._client: Optional[httpx.AsyncClient] = None
 
     async def start(self) -> None:
@@ -35,16 +35,16 @@ class TarqaAIClient:
             self._client = None
 
     def model_for_intent(self, intent: AIIntent) -> str:
-        env_key = f"TARQAAI_MODEL_{intent.value.upper()}"
+        env_key = f"OPENROUTER_MODEL_{intent.value.upper()}"
         configured = os.environ.get(env_key)
         if configured:
             return configured
         defaults = {
             AIIntent.GREETING: self.fallback_model,
             AIIntent.OFF_TOPIC: self.fallback_model,
-            AIIntent.SEARCH: os.environ.get("TARQAAI_MODEL_SEARCH", self.default_model),
-            AIIntent.COMPARISON: os.environ.get("TARQAAI_MODEL_COMPARISON", self.default_model),
-            AIIntent.SUMMARY: os.environ.get("TARQAAI_MODEL_SUMMARY", self.fallback_model),
+            AIIntent.SEARCH: os.environ.get("OPENROUTER_MODEL_SEARCH", self.default_model),
+            AIIntent.COMPARISON: os.environ.get("OPENROUTER_MODEL_COMPARISON", self.default_model),
+            AIIntent.SUMMARY: os.environ.get("OPENROUTER_MODEL_SUMMARY", self.fallback_model),
         }
         return defaults.get(intent, self.default_model)
 
@@ -55,7 +55,7 @@ class TarqaAIClient:
         max_tokens: int = 1000,
     ) -> Dict[str, Any]:
         if not self.api_key:
-            raise TarqaAIError("AI Assistant is currently offline because TARQAAI_API_KEY is not configured.")
+            raise TarqaAIError("AI Assistant is currently offline because OPENROUTER_API_KEY is not configured.")
         await self.start()
         model = self.model_for_intent(intent)
         try:
