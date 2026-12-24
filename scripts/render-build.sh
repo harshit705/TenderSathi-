@@ -1,5 +1,5 @@
-98#!/usr/bin/env bash
+#!/usr/bin/env bash
+set -e
 
-pip install -r requirements.txt
-
-playwright install chromium9895
+pip install -r backend/requirements.txt
+playwright install chromium

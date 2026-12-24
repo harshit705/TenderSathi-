@@ -17,6 +17,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(dotenv_path=BASE_DIR.parent / ".env")
 load_dotenv(dotenv_path=BASE_DIR / ".env")
 
+_DATABASE_URL = os.environ.get("DATABASE_URL")
 _PG_HOST = os.environ.get("TENDER_PG_HOST", "127.0.0.1")
 try:
     _PG_PORT = int(os.environ.get("TENDER_PG_PORT", 5432))
@@ -30,13 +31,16 @@ def _make_pg_pool():
     import time
     import psycopg2
     from psycopg2 import pool as pg_pool
-    kwargs = dict(
-        dbname=_PG_DB,
-        user=_PG_USER,
-        password=_PG_PASS,
-        port=_PG_PORT,
-        host=_PG_HOST,
-    )
+    if _DATABASE_URL:
+        kwargs = dict(dsn=_DATABASE_URL)
+    else:
+        kwargs = dict(
+            dbname=_PG_DB,
+            user=_PG_USER,
+            password=_PG_PASS,
+            port=_PG_PORT,
+            host=_PG_HOST,
+        )
     for attempt in range(1, 6):
         try:
             p = pg_pool.ThreadedConnectionPool(minconn=1, maxconn=10, **kwargs)
