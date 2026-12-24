@@ -121,7 +121,8 @@ class ChhattisgarhScraper(BaseScraper):
         delay = 2.0
         for attempt in range(1, max_retries + 1):
             try:
-                resp = session.get(self.HOME_URL, timeout=self.timeout)
+                req_timeout = max(self.timeout, 45)
+                resp = session.get(self.HOME_URL, timeout=req_timeout)
                 token = self._get_csrf_token(resp.text)
                 if not token:
                     self.logger.error("Chhattisgarh: could not obtain CSRF token, aborting.")
@@ -131,7 +132,7 @@ class ChhattisgarhScraper(BaseScraper):
                     self.HOME_URL,
                     data={"loadAlldata": "Y", "OWASP_CSRFTOKEN": token},
                     headers={"Referer": self.HOME_URL},
-                    timeout=self.timeout,
+                    timeout=req_timeout,
                 )
                 break
             except Exception as ex:

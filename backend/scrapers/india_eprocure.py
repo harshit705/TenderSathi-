@@ -51,12 +51,82 @@ class IndiaCentralScraper(BaseScraper):
             base_url="https://eprocure.gov.in/eprocure/app"
         )
 
+    def _extract_ng_gepnic(self) -> Optional[List[TenderData]]:
+        """Primary extractor via eprocure.gov.in NG-GePNIC JSON API (no CAPTCHA)."""
+        import urllib3
+        from datetime import date, timedelta
+        urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+        root = CPPP_HOST
+        session = requests.Session()
+        session.verify = False
+        session.headers.update({
+            "User-Agent": self.user_agent,
+            "Origin": root,
+            "Referer": f"{root}/",
+            "Accept": "application/json, text/plain, */*",
+        })
+        try:
+            r_tok = session.get(f"{root}/nggepnic_home_service/home/getToken", timeout=20)
+            if r_tok.status_code != 200:
+                return None
+            r_list = session.post(
+                f"{root}/nggepnic_home_service/home/get-home-page-active-tenders",
+                json=1,
+                timeout=20,
+            )
+            if r_list.status_code != 200:
+                return None
+            raw_items = (r_list.json().get("latestTenders") or {}).get("latestTendersList") or []
+        except Exception as ex:
+            self.logger.warning(f"India Central NG-GePNIC API error: {ex}")
+            return None
+
+        self.n_raw = len(raw_items)
+        tenders: List[TenderData] = []
+        today = date.today()
+        for item in raw_items:
+            raw_id = (item.get("id") or item.get("referenceNo") or "").strip()
+            if not raw_id:
+                continue
+            tender_id = f"IN_CENT_{raw_id}"
+            if not FORCE_RESCRAPE and tender_id in self.existing_ids:
+                self.n_duplicate += 1
+                continue
+            close_date = _parse_date(item.get("closingDate"))
+            open_date = _parse_date(item.get("BidOpeningDate"))
+            if close_date and close_date < (today - timedelta(days=1)):
+                continue
+            pub_date = today if (not close_date or close_date >= today) else close_date
+            self.existing_ids.add(tender_id)
+            record = TenderData.parse_and_validate({
+                "tender_id": tender_id,
+                "state": self.state_name,
+                "organisation": "Central Government Department",
+                "title": (item.get("tenderTitle") or "").strip() or f"Central Tender {tender_id}",
+                "publish_date": pub_date,
+                "closing_date": close_date or pub_date,
+                "opening_date": open_date,
+                "status": "Active",
+                "link": f"{root}/#/",
+                "details_link": f"{root}/#/",
+                "source_website": f"{root}/",
+                "scrape_method": "ng_gepnic_api",
+            })
+            if record:
+                tenders.append(record)
+        self.logger.info(f"India Central (NG-GePNIC) summary: {self.n_raw} portal rows, {len(tenders)} new, {self.n_duplicate} duplicates.")
+        return tenders
+
     def extract_tenders(self) -> List[TenderData]:
         self.logger.info("Starting extraction for India Central via CPPP public endpoint.")
         tenders = []
         stop_early = False
         self.n_raw = 0
         self.n_duplicate = 0
+
+        ng_tenders = self._extract_ng_gepnic()
+        if ng_tenders is not None:
+            return ng_tenders
 
         with sync_playwright() as p:
             browser = p.chromium.launch(

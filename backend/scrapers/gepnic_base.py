@@ -4,14 +4,17 @@ gepnic_base.py — Unified NIC GePNIC platform scraper adapter.
 Implements data normalization (normalize_tender_data), GePNIC session recovery,
 anti-stagnation breakers, page fingerprinting, and health telemetry.
 """
-from typing import List, Dict, Tuple
+from typing import List, Dict, Tuple, Optional
 from datetime import datetime, date, timedelta
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse
 import re
 import hashlib
 import requests
 import time
+import urllib3
 from playwright.sync_api import sync_playwright
+
+urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 from .base_scraper import BaseScraper
 from .gepnic_session import (
@@ -393,8 +396,131 @@ class GePNICScraper(BaseScraper):
 
         return records, stop
 
+    def _extract_ng_gepnic(self) -> Optional[List[TenderData]]:
+        """
+        Primary extractor for NG-GePNIC portals (Vue SPA + /nggepnic_home_service JSON API).
+        Returns:
+            List[TenderData] when NG-GePNIC responded (or connection failed),
+            None when /nggepnic_home_service is 404 (portal still on legacy Tapestry).
+        """
+        parsed = urlparse(self.home_url)
+        root = f"{parsed.scheme}://{parsed.netloc}"
+        session = requests.Session()
+        session.verify = False
+        session.headers.update({
+            "User-Agent": self.user_agent,
+            "Origin": root,
+            "Referer": f"{root}/",
+            "Accept": "application/json, text/plain, */*",
+        })
+
+        max_attempts = 3
+        delay = 2.0
+        r_tok = None
+        for attempt in range(1, max_attempts + 1):
+            t0 = time.time()
+            try:
+                r_tok = session.get(f"{root}/nggepnic_home_service/home/getToken", timeout=20)
+                self.health_telemetry["response_time_ms"].append(int((time.time() - t0) * 1000))
+                break
+            except Exception as ex:
+                self.logger.warning(f"{self.state_name}: NG-GePNIC getToken attempt {attempt}/{max_attempts} failed: {ex}")
+                if attempt == max_attempts:
+                    self.health_telemetry["connection_failed"] = True
+                    self.health_telemetry["zero_result_anomaly"] = True
+                    return []
+                time.sleep(delay)
+                delay *= 2
+
+        if r_tok is None or r_tok.status_code == 404:
+            return None
+        if r_tok.status_code != 200:
+            self.logger.warning(f"{self.state_name}: NG-GePNIC getToken returned HTTP {r_tok.status_code}")
+            return None
+
+        try:
+            r_list = session.post(
+                f"{root}/nggepnic_home_service/home/get-home-page-active-tenders",
+                json=1,
+                timeout=20,
+            )
+            if r_list.status_code != 200:
+                self.logger.warning(f"{self.state_name}: NG-GePNIC active-tenders HTTP {r_list.status_code}")
+                self.health_telemetry["zero_result_anomaly"] = True
+                return []
+            payload = r_list.json()
+        except Exception as ex:
+            self.logger.warning(f"{self.state_name}: NG-GePNIC active-tenders parse error: {ex}")
+            self.health_telemetry["zero_result_anomaly"] = True
+            return []
+
+        raw_items = (payload.get("latestTenders") or {}).get("latestTendersList") or []
+        self.health_telemetry["n_raw"] = len(raw_items)
+        if not raw_items:
+            self.logger.warning(f"{self.state_name}: NG-GePNIC returned 0 active tenders.")
+            self.health_telemetry["zero_result_anomaly"] = True
+            return []
+
+        tenders: List[TenderData] = []
+        today = date.today()
+        for item in raw_items:
+            raw_id = (item.get("id") or item.get("referenceNo") or "").strip()
+            if not raw_id:
+                continue
+            tender_id = f"{self.id_prefix}_{raw_id}"
+
+            if not FORCE_RESCRAPE and tender_id in self.existing_ids:
+                self.health_telemetry["n_duplicate"] += 1
+                continue
+
+            close_date = _parse_date(item.get("closingDate"))
+            open_date = _parse_date(item.get("BidOpeningDate"))
+            if close_date and close_date < (today - timedelta(days=1)):
+                self.health_telemetry["n_expired"] += 1
+                continue
+
+            pub_date = today if (not close_date or close_date >= today) else close_date
+            title = (item.get("tenderTitle") or "").strip() or f"{self.state_name} Procurement Notice {tender_id}"
+            now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+            self.existing_ids.add(tender_id)
+            record = TenderData.parse_and_validate({
+                "tender_id": tender_id,
+                "state": self.state_name,
+                "organisation": f"{self.state_name} Department",
+                "title": title,
+                "publish_date": pub_date,
+                "closing_date": close_date or pub_date,
+                "opening_date": open_date,
+                "status": "Active",
+                "link": f"{root}/#/",
+                "details_link": f"{root}/#/",
+                "source_website": f"{root}/",
+                "scraped_at": now_str,
+                "scraper_name": self.__class__.__name__,
+                "portal_name": self.state_name,
+                "scrape_method": "ng_gepnic_api",
+                "parser_version": "2.2.0",
+            })
+            if record:
+                tenders.append(record)
+
+        if tenders:
+            self.health_telemetry["last_successful_scrape"] = datetime.now().isoformat()
+        self.health_telemetry["zero_result_anomaly"] = len(tenders) == 0
+        self.health_telemetry["extraction_success_ratio"] = (len(tenders) / len(raw_items) * 100.0) if raw_items else 0.0
+        self.logger.info(
+            f"{self.state_name} (NG-GePNIC) summary: {len(raw_items)} portal rows, "
+            f"{len(tenders)} new, {self.health_telemetry['n_duplicate']} duplicates."
+        )
+        return tenders
+
     def extract_tenders(self) -> List[TenderData]:
         self.logger.info(f"Starting Unified GePNIC Extraction for {self.state_name}.")
+        ng_result = self._extract_ng_gepnic()
+        if ng_result is not None:
+            return ng_result
+
         tenders = []
         total_found = 0
         total_extracted = 0

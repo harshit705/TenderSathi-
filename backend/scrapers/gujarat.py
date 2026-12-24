@@ -249,12 +249,124 @@ class GujaratScraper(BaseScraper):
             record["pdf_link"] = "; ".join(doc_links)
             record["link"] = doc_links[0]
 
+    def _extract_nprocure_http(self) -> List[TenderData]:
+        """
+        Primary HTTP extractor using nProcure's public closing report endpoint:
+        POST https://tender.nprocure.com/beforeLoginBidSubmissionClosingReport
+        Locates columns by header text rather than hardcoded positions.
+        """
+        import requests
+        import urllib3
+        from datetime import date, timedelta
+        urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+
+        session = requests.Session()
+        session.verify = False
+        session.headers.update({"User-Agent": self.user_agent})
+        tenders: List[TenderData] = []
+
+        for attempt in range(1, 4):
+            try:
+                session.get(self.HOME_NPROCURE, timeout=20)
+                resp = session.post(f"{self.HOME_NPROCURE.rstrip('/')}/beforeLoginBidSubmissionClosingReport", timeout=25)
+                if resp.status_code != 200 or "<table" not in resp.text.lower():
+                    self.logger.warning(f"Gujarat HTTP report attempt {attempt}/3 returned status {resp.status_code}")
+                    time.sleep(2 * attempt)
+                    continue
+
+                soup = BeautifulSoup(resp.text, "html.parser")
+                tables = soup.find_all("table")
+                target_table = None
+                col_map = {}
+                for tbl in tables:
+                    first_tr = tbl.find("tr")
+                    if not first_tr:
+                        continue
+                    headers = [c.get_text(" ", strip=True).lower() for c in first_tr.find_all(["th", "td"])]
+                    if any("tender id" in h for h in headers):
+                        target_table = tbl
+                        for idx, h in enumerate(headers):
+                            if "tender id" in h:
+                                col_map["tender_id"] = idx
+                            elif "ifb" in h or "notice" in h:
+                                col_map["title"] = idx
+                            elif "tender type" in h:
+                                col_map["tender_type"] = idx
+                            elif "last date" in h or "submission" in h:
+                                col_map["closing_date"] = idx
+                        break
+
+                if not target_table:
+                    return []
+
+                current_org = "Gujarat Department"
+                today = date.today()
+                rows = target_table.find_all("tr")[1:]
+                for row in rows:
+                    tds = row.find_all("td")
+                    if len(tds) == 1:
+                        org_txt = tds[0].get_text(" ", strip=True)
+                        if org_txt:
+                            current_org = org_txt
+                        continue
+                    if len(tds) < 4:
+                        continue
+
+                    self.n_raw += 1
+                    tid_raw = tds[col_map.get("tender_id", 1)].get_text(" ", strip=True)
+                    if not tid_raw:
+                        continue
+                    tender_id = f"GUJ_{tid_raw}"
+
+                    if not FORCE_RESCRAPE and tender_id in self.existing_ids:
+                        self.n_duplicate += 1
+                        continue
+                    if len(tenders) >= TARGET_RECORDS_PER_STATE:
+                        break
+
+                    close_str = tds[col_map.get("closing_date", 4)].get_text(" ", strip=True)
+                    close_date = _parse_date(close_str)
+                    if close_date and close_date < (today - timedelta(days=1)):
+                        continue
+                    pub_date = today if (not close_date or close_date >= today) else close_date
+                    notice = tds[col_map.get("title", 2)].get_text(" ", strip=True)
+                    t_type = tds[col_map.get("tender_type", 3)].get_text(" ", strip=True)
+
+                    self.existing_ids.add(tender_id)
+                    record = TenderData.parse_and_validate({
+                        "tender_id": tender_id,
+                        "state": self.state_name,
+                        "organisation": current_org,
+                        "title": notice or f"Gujarat Tender {tid_raw}",
+                        "publish_date": pub_date,
+                        "closing_date": close_date or pub_date,
+                        "tender_type": t_type or None,
+                        "status": "Active",
+                        "link": self.HOME_NPROCURE,
+                        "details_link": self.HOME_NPROCURE,
+                        "source_website": self.HOME_NPROCURE,
+                        "scrape_method": "requests_html",
+                    })
+                    if record:
+                        tenders.append(record)
+
+                self.logger.info(f"Gujarat (HTTP) summary: {self.n_raw} portal rows, {len(tenders)} new, {self.n_duplicate} duplicates.")
+                return tenders
+            except Exception as ex:
+                self.logger.warning(f"Gujarat HTTP attempt {attempt}/3 failed: {ex}")
+                time.sleep(2 * attempt)
+        return []
+
     def extract_tenders(self) -> List[TenderData]:
         self.logger.info("Starting extraction for Gujarat (nProcure).")
         tenders = []
         detail_requests = 0
         self.n_raw = 0
         self.n_duplicate = 0
+
+        http_tenders = self._extract_nprocure_http()
+        if http_tenders:
+            return http_tenders
 
         with sync_playwright() as p:
             browser = p.chromium.launch(
